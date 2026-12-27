@@ -22,8 +22,12 @@ Check whether an entry file exists before reading it. A missing MEMORY.md is
 normal during setup or migration; create it when there is useful content to
 save. Project notes may exist even when the global entry file does not.
 
-Save useful durable facts, preferences, and decisions. Update existing notes
-when facts change; avoid duplicating entries or treating guesses as facts.
+Save only durable, non-derivable information: decisions and their rationale,
+standing preferences, open threads, and environment facts that recur. Do not
+save what can be re-derived from code, session-specific Q&A, or tentative
+observations unless confirmed. When in doubt, ask before saving. Update
+existing notes when facts change; avoid duplicating entries or treating
+guesses as facts.
 Keep entry files short because they may be included in startup prompts.
 Respect the current write policy. The application manages recovery backups.
 
