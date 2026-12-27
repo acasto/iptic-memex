@@ -21,7 +21,20 @@ from core.runtime.tools import (action_services, collect_calls, record_result,
                                 run_call, take_contexts)
 
 
-def _record_input(session, request):
+def _checked_input(session, request, chat, prepare_input, index, contexts=None, message=''):
+    """Allow application preparation, then enforce the limit on the resulting input."""
+    def measure():
+        return input_tokens(session, chat, contexts, message)
+
+    if prepare_input:
+        prepare_input(session, chat, index, measure)
+    tokens = measure()
+    if request.input_limit and request.input_limit > 0 and tokens > request.input_limit:
+        raise InputLimitExceeded(tokens, request.input_limit)
+    return tokens
+
+
+def _record_input(session, request, prepare_input=None):
     action = session.get_action('process_contexts')
     contexts = list(action.get_contexts(session)) if action else []
     message = request.message
@@ -48,9 +61,7 @@ def _record_input(session, request):
         if context is None:
             raise ValueError('Could not create turn prompt context')
         contexts.append({'type': 'assistant', 'context': context})
-    tokens = input_tokens(session, chat, contexts, message)
-    if request.input_limit and request.input_limit > 0 and tokens > request.input_limit:
-        raise InputLimitExceeded(tokens, request.input_limit)
+    _checked_input(session, request, chat, prepare_input, 0, contexts, message)
     chat.add(message, 'user', contexts, extra={'meta': meta})
     # Ownership moves to the chat turn, retaining original context objects.
     for kind in list(getattr(session, 'context', {})):
@@ -83,7 +94,7 @@ class InputLimitExceeded(ValueError):
 
 
 def execute(session, request: RunRequest, *, on_event=None, cancellation=None,
-            interactions=None, before_run=None, before_call=None, after_run=None) -> RunOutcome:
+            interactions=None, before_run=None, before_call=None, prepare_input=None, after_run=None) -> RunOutcome:
     """Own a submitted task through bounded provider/tool exchanges.
 
     Separate sessions can run concurrently. Responses to input can arrive on
@@ -163,7 +174,7 @@ def execute(session, request: RunRequest, *, on_event=None, cancellation=None,
             for kind, value in request.contexts:
                 if session.add_context(kind, value) is None:
                     raise ValueError(f'Could not load {kind} context: {value}')
-            chat = _record_input(session, request)
+            chat = _record_input(session, request, prepare_input)
             emit('context', {'action': 'prepared'})
             provider = session.get_provider()
             if provider is None:
@@ -184,9 +195,7 @@ def execute(session, request: RunRequest, *, on_event=None, cancellation=None,
                     else:
                         chat.add('', 'context', updates, extra={'meta': {'kind': 'context_update'}})
                     emit('context', {'action': 'updated', 'count': len(updates)})
-                tokens = input_tokens(session, chat)
-                if request.input_limit and request.input_limit > 0 and tokens > request.input_limit:
-                    raise InputLimitExceeded(tokens, request.input_limit)
+                tokens = _checked_input(session, request, chat, prepare_input, index + 1)
                 if token.is_cancelled():
                     fail('cancelled', 'cancelled', token.reason() or 'Run cancelled')
                     break

@@ -122,6 +122,8 @@ class Session:
     def clear_context(self, context_type: str):
         """Clear all contexts of a specific type"""
         if context_type in self.context:
+            if context_type == 'chat' and getattr(self, 'context_projection', None) is not None:
+                self.context_projection.restore()
             del self.context[context_type]
 
     def clear_contexts(self, context_types: List[str]):

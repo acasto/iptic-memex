@@ -5,6 +5,7 @@ from threading import Event, RLock, Thread
 import hashlib
 import time
 
+from app.automatic_compaction import automatic_policy
 from app.execution_scope import ExecutionScope
 from app.run_helpers import child_options
 from app.session_host import SessionHost
@@ -131,7 +132,7 @@ class TaskService:
             session.agents = AgentAccess(self, agent_id)
             if self.profile.compact_reads:
                 session.read_compaction = ReadCompaction()
-                session.project_provider_turns = session.read_compaction.project
+                session.context_projection = session.read_compaction
             session.before_provider_call = self._charge
             session.child_call_boundary = self._charge
             if root:
@@ -261,6 +262,7 @@ class TaskService:
             parent_handle = parent.get('handle')
             limit = session.get_option('AGENT', 'large_input_limit', fallback=None)
             limit = int(limit) if limit is not None and str(limit).strip() else None
+            limit, compact = automatic_policy(session, limit)
             owner_token = CancellationToken()
             self.cancellation.register_cleanup(lambda: owner_token.cancel('Task cancelled'))
             if parent_handle:
@@ -273,7 +275,7 @@ class TaskService:
                 interactions=InteractionService(Questions(self.store, self.run_id).handler(
                     owner_token, self.deadline)) if self.user_input else None,
                 parent_run_id=(parent_handle.snapshot()['run_id'] if parent_handle else None),
-                parent_cancellation=owner_token)
+                parent_cancellation=owner_token, prepare_input=compact)
             node['handle'] = handle
             watcher = Thread(target=self._finish, args=(agent_id, generation, handle), daemon=True)
             node['watcher'] = watcher

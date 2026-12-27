@@ -50,6 +50,125 @@ they warn and proceed. Completion and agents retain their hard `[AGENT]` limit.
 Token checks respect `context_sent`, including the pending user turn and system
 prompt, rather than counting excluded saved history.
 
+## Context projection
+
+An optional session `context_projection` derives a provider view from the original
+turns before `context_sent` slicing. Both input estimates and provider assembly use
+`session_turn_window`. Archive consumers keep using `chat.get("all")`.
+
+`core/context_management/projection.py` accepts explicit strategy proposals over
+immutable snapshots of completed native file-read batches. Each proposal describes
+the entire desired set of replacements. Rendering never runs the strategy. Changes
+to a source invalidate the whole affected batch. The workspace `compact_reads`
+experiment supplies the first strategy and owns its archive retrieval instructions.
+Workspace read folds remain local to their task agent.
+
+### Manual compaction
+
+With `context_sent = all`, use these commands between turns in an interactive chat.
+Only `/compact summarize` calls a model. No command grants it new tools.
+
+| Command | Effect |
+| --- | --- |
+| `/compact inspect` | List read eligibility, summary IDs and estimated token savings. |
+| `/compact inspect original [offset]` | Page through the full transcript with turn and tool IDs. |
+| `/compact inspect active [offset]` | Page through the projected transcript with the same IDs. |
+| `/compact` | Replace eligible result bodies in the model's view with references. |
+| `/compact summarize` | Summarize one older exchange using the session model. |
+| `/compact read ID [offset]` | Show up to 4,096 characters of the original tool result from a zero-based character offset. |
+| `/compact pin ID` | Restore that result's whole batch to the model and protect it. |
+| `/compact unpin ID` | Remove the pin. Run `/compact` again to fold eligible reads. |
+| `/compact undo` | Undo the last summary or group of read folds. |
+
+Read folding considers older completed exchanges with at least one read of
+1,024 characters or more per batch. It preserves the two most recent completed
+exchanges and unfinished work. Every call in a batch must be a successful text
+file read. One pinned result protects its entire batch. User messages, assistant
+answers, tool IDs and original evidence remain intact. Reading an ID only displays
+historical text to you. Pin it to put the text back in the model's next request.
+Transcript inspection shows message text and native tool links in pages of 4,096
+characters. It omits separate attachments, system prompts and provider metadata.
+
+### Semantic summaries
+
+`/compact summarize` selects the largest eligible response by estimated visible
+tokens. It sends the original user message, assistant text, native file calls and
+original results (even previously folded ones) to a separate tool-free completion
+on the current session model. The prompt is `prompts/compaction/summarize.md`.
+The source exchange must fit the helper's input limit. Each invocation processes
+one exchange. Existing summaries are skipped.
+
+All user messages, the two most recent completed exchanges and unfinished work
+stay verbatim. Eligible responses contain a plain text answer and optionally
+complete successful text-read batches. Pins, mixed tools, writes, errors and
+assistant attachments exclude a response. The replacement is a fresh assistant
+message labeled unverified. It includes a short opening excerpt from each read
+(up to 160 characters) and its result ID. These excerpts and the label count
+toward the size check. A failed, cancelled, truncated, stale or non-shrinking
+summary leaves the previous view in place.
+
+Review the result with `/compact inspect active`. Generated claims can be wrong.
+Use `/compact undo` to return to the previous view, including earlier folds.
+Pinning a read covered by a summary removes that summary and restores the batch.
+
+### Automatic compaction
+
+To opt in, add the following to your user `config.ini` and keep `context_sent = all`.
+
+```ini
+[CONTEXT]
+automatic = true
+trigger_percent = 80
+target_percent = 55
+max_summaries = 2
+# input_budget = 32000
+```
+
+The input budget is the smallest applicable value among the optional
+`input_budget`, the hard agent input limit and the model's `context_size` minus
+its output allowance. The output allowance uses the first positive value of
+`max_output_tokens`, `max_completion_tokens` and `max_tokens`, falling back to
+a quarter of the window. Set an explicit input budget if the model lacks a
+window size. Allow extra headroom for tool schemas, images and differences
+between the local text estimate and actual provider usage. The chat warning
+threshold in `[TOOLS]` remains advisory. Invalid thresholds or an unknown
+budget produce a warning and leave the original input policy in effect.
+
+Chat and top-level agents check the pending submission before adding it to
+history, then check again after hooks, queued input and tool results before each
+provider call. On reaching the trigger, Memex folds the oldest eligible reads
+first and stops at the target when possible. If necessary it summarizes one
+eligible exchange at a time. The helper uses the current model and receives
+the original evidence, including any previously folded read bodies. The limit
+on attempts is shared across a submission and its tool follow-ups. Set
+`max_summaries = 0` for read folding alone.
+
+The target is best effort. If the input still exceeds the hard budget, the
+provider call stops. Existing tool results remain recorded. Current work,
+the last two completed exchanges and pins stay protected, so a single large
+ongoing tool exchange can still exceed the budget. The `context_compaction`
+event reports estimates, budgets and changes. Use the same inspection and
+undo commands as for manual compaction.
+
+Automatic compaction defaults off. Internal helpers and one-shot completions
+do not initiate it. Workspace session agents with their own `compact_reads`
+strategy keep that explicit strategy. Settings come from the current session's
+configuration, so resuming a saved view alone never enables automatic model calls.
+
+### Saved views
+
+Ordinary session saves, autosaves and checkpoints retain the original conversation
+and an optional versioned `compaction` field for manual read folds, pins, summaries,
+source IDs, token estimates, strategy settings and undo groups. A resumed session or checkpoint fork validates source
+IDs, tool links, original text and replacement markers before installing the view.
+No tools or model calls run to restore it. The field cannot enable tools. Legacy
+sessions open normally. Invalid state produces a warning and leaves the original
+history available. Clearing chat clears the manual view. Private sessions remain
+ineligible for saving.
+
+Folding does not reduce the sensitivity of a saved file. The original tool output
+remains in the session even if it is omitted from the active transcript.
+
 ## Ownership
 
 - `app/session_builder.py` resolves application profiles. Completion assembles a

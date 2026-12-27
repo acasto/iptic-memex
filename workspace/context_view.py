@@ -1,75 +1,52 @@
 """Non-destructive provider views of completed native file reads in one task agent."""
 
 
-def _file_batch(turns, index):
-    calls = turns[index].get('tool_calls') or []
-    if not calls or turns[index].get('role') != 'assistant':
-        return []
-    results = turns[index + 1:index + 1 + len(calls)]
-    if len(results) != len(calls):
-        return []
-    batch = []
-    for offset, (call, row) in enumerate(zip(calls, results), 1):
-        args = call.get('arguments')
-        call_id = call.get('id') or call.get('call_id')
-        if (call.get('name') != 'file' or not isinstance(args, dict)
-                or args.get('mode') != 'read' or not call_id
-                or row.get('role') != 'tool' or row.get('tool_call_id') != call_id
-                or row.get('is_error') or not row.get('meta', {}).get('id')
-                or not row.get('context')
-                or any(entry.get('type') != 'file' for entry in row['context'])):
-            return []
-        batch.append((index + offset, args.get('file'), row))
-    return batch
+from dataclasses import dataclass
+
+from core.context_management.projection import Fold, Projection, Snapshot
 
 
-class ReadCompaction:
-    """Keep native call/result structure and archive indexes while folding result bodies."""
+@dataclass(frozen=True)
+class _ArchiveRead:
+    path: str
+    note: str
 
-    def __init__(self):
-        self.replacements = {}
-
-    def project(self, turns):
-        if not self.replacements:
-            return turns
-        view = []
-        for row in turns:
-            replacement = self.replacements.get(row.get('meta', {}).get('id'))
-            if replacement is not None and row.get('role') == 'tool':
-                row = dict(row, message=replacement, context=[])
-            view.append(row)
-        return view
-
-    def compact(self, turns, path, note):
-        if not isinstance(path, str) or not path or not isinstance(note, str) or not 1 <= len(note.strip()) <= 2000:
-            raise ValueError('Supply the read file path in file and a 1–2000 character summary')
-        for index in reversed(range(len(turns))):
-            batch = _file_batch(turns, index)
-            if not any(file == path for _, file, _ in batch):
+    def propose(self, snapshot: Snapshot) -> tuple[Fold, ...]:
+        """Archive the latest matching batch, preserving earlier folds."""
+        for batch in reversed(snapshot.batches):
+            if not any(read.path == self.path for read in batch.reads):
                 continue
-            replacements = {}
-            chars = 0
-            sources = []
-            for start, file, row in batch:
-                key = row['meta']['id']
-                if key in self.replacements:
-                    raise ValueError('Latest matching batch is already compacted')
-                marker = f'Archived file read {file}. Retrieve with agents history_read start={start} limit=1.'
-                if not sources:
-                    marker += ' Agent note (unverified): ' + note.strip()
-                replacements[key] = marker
-                chars += len(row['message']) - len(marker)
-                sources.append({'file': file, 'history_index': start})
-            if chars <= 0:
+            if any(fold.batch == batch for fold in snapshot.active):
+                raise ValueError('Latest matching batch is already compacted')
+            messages = [
+                f'Archived file read {read.path}. Retrieve with agents history_read '
+                f'start={read.index} limit=1.'
+                for read in batch.reads
+            ]
+            messages[0] += ' Agent note (unverified): ' + self.note
+            fold = Fold(batch, tuple(messages))
+            if _savings(fold) <= 0:
                 raise ValueError('The note and references exceed the original read size')
-            self.replacements.update(replacements)
-            return {'sources': sources, 'result_characters_removed': chars}
+            return (*snapshot.active, fold)
         raise ValueError('No completed text-only file-read batch matches that path')
 
-    def restore(self):
-        count = len(self.replacements)
-        self.replacements.clear()
-        return {'restored_results': count}
+
+def _savings(fold):
+    return sum(len(r.text) for r in fold.batch.reads) - sum(map(len, fold.messages))
+
+
+class ReadCompaction(Projection):
+    """Expose the workspace archive and retrieval convention to one task agent."""
+
+    def compact(self, turns, path, note):
+        """Fold a completed batch and report its original archive positions."""
+        if (not isinstance(path, str) or not path or not isinstance(note, str)
+                or not 1 <= len(note.strip()) <= 2000):
+            raise ValueError('Supply the read file path and a 1–2000 character summary')
+        self.apply(turns, _ArchiveRead(path, note.strip()))
+        fold = self.active[-1]
+        sources = [{'file': r.path, 'history_index': r.index} for r in fold.batch.reads]
+        return {'sources': sources, 'result_characters_removed': _savings(fold)}
 
 
 def largest_tool_results(turns):

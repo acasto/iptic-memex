@@ -5,6 +5,7 @@ import json
 import re
 from uuid import uuid4
 
+from app.automatic_compaction import automatic_policy
 from app.headless import build_headless_session
 from app.run_helpers import _normalize_trace, child_options, status_tags_enabled
 from app.runtime_services import configure_runtime, install_tool_selection
@@ -139,6 +140,10 @@ def run_agent(*, builder=None, steps, overrides=None, contexts=None, output=None
         limit = session.get_option('AGENT', 'large_input_limit', fallback=None)
         limit = int(limit) if limit is not None and str(limit).strip() else None
 
+        compact = None
+        if outer_session is None:
+            limit, compact = automatic_policy(session, limit)
+
         def prepare(active, index):
             if boundary := getattr(active, 'before_provider_call', None):
                 boundary(active, index)
@@ -178,7 +183,7 @@ def run_agent(*, builder=None, steps, overrides=None, contexts=None, output=None
         with span:
             return execute(session, request, on_event=on_event, cancellation=token,
                            interactions=interactions, before_run=setup,
-                           before_call=prepare, after_run=finish)
+                           before_call=prepare, prepare_input=compact, after_run=finish)
     finally:
         if owned:
             session.close()

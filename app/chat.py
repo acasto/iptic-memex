@@ -1,9 +1,9 @@
 """Chat task policy above the same runtime used for terminal completion."""
 
+from app.automatic_compaction import automatic_policy
 from app.runtime_services import configure_runtime, install_tool_selection
 from core.runtime import RunRequest, execute
 from core.runtime.contracts import RunStopped
-from core.runtime.execution import input_tokens
 from utils.tool_args import get_bool
 
 
@@ -28,12 +28,22 @@ def _chat_task(session, message, stream=None, *, boundary=None):
     if not session.get_option('TOOLS', 'allow_auto_submit', fallback=True):
         calls = 1
 
+    budget, compact = automatic_policy(session)
+
     def before_call(active, index):
         if boundary:
             boundary(active, index)
         if index == 1:
             prepare_hooks(active)
-        tokens = input_tokens(active, active.get_context('chat'))
+
+    def prepare_input(active, chat, index, measure):
+        if compact:
+            compact(active, chat, index, measure)
+        if index == 0:
+            return
+        tokens = measure()
+        if budget and tokens > budget:
+            return  # The runtime hard limit will reject this call without a confirmation.
         if limit and limit > 0 and tokens > limit:
             warning = f'Input size ({tokens} tokens) exceeds recommended limit ({limit}).'
             active.runtime_events.emit('warning', {'message': warning})
@@ -50,10 +60,8 @@ def _chat_task(session, message, stream=None, *, boundary=None):
             active.set_user_data('__hooks_session_started__', True)
             run_hooks(active, 'session_start', {'input_text': message})
         run_hooks(active, 'pre_turn', {'input_text': message})
-        # Hooks already attach their outputs to the current chat turn. They must
-        # not leak again into the next tool result as pending contexts.
-        from core.runtime.tools import take_contexts
-        take_contexts(active)
+        # The runtime attaches queued inputs once after this callback. Pre-turn
+        # hooks already attach their transient output directly to the user turn.
 
     def after_run(active, outcome):
         if outcome.turns and outcome.status != 'cancelled':
@@ -63,8 +71,9 @@ def _chat_task(session, message, stream=None, *, boundary=None):
 
     if stream is None:
         stream = bool(session.get_params().get('stream'))
-    request = RunRequest(message=message, stream=stream, execute_tools=True, max_calls=max(1, calls))
-    return request, dict(before_call=before_call, after_run=after_run)
+    request = RunRequest(message=message, stream=stream, execute_tools=True,
+                         input_limit=budget, max_calls=max(1, calls))
+    return request, dict(before_call=before_call, prepare_input=prepare_input, after_run=after_run)
 
 
 def run_chat_turn(session, message, *, on_event=None, interactions=None, cancellation=None):

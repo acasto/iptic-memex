@@ -90,14 +90,17 @@ class ChatContext(InteractionContext):
 
         # Domain context-update records carry actual external data. Providers
         # receive them as context-bearing input, never fabricated empty turns.
-        conversation = self.conversation
+        conversation = session_turn_window(self.session, self.conversation)
         if any(turn.get('role') == 'context' for turn in conversation):
             conversation = [dict(turn, role='user') if turn.get('role') == 'context' else turn
                             for turn in conversation]
-        return session_turn_window(self.session, conversation)
+        return conversation
 
     def clear(self):
         self.conversation = []
+        view = getattr(self.session, 'context_projection', None)
+        if view is not None:
+            view.restore()
 
     def remove_last_message(self):
         """

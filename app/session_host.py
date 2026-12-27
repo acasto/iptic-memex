@@ -147,7 +147,8 @@ class SessionHost:
                 'id': item.id, 'source': item.source, 'provider_call': index})
 
     def submit(self, request, *, on_event=None, interactions=None, parent_run_id=None,
-               parent_cancellation=None, before_run=None, before_call=None, after_run=None):
+               parent_cancellation=None, before_run=None, before_call=None,
+               prepare_input=None, after_run=None):
         """Start one bounded task; reject overlapping submissions immediately."""
         handle = RunHandle(getattr(self.session, 'session_uid', None), parent_run_id,
                            interactions if interactions is not None else InteractionService())
@@ -186,7 +187,8 @@ class SessionHost:
                 outcome = execute(self.session, request, on_event=observe,
                                   cancellation=handle.cancellation,
                                   interactions=handle.interactions, before_run=before_run,
-                                  before_call=prepare, after_run=after_run)
+                                  before_call=prepare, prepare_input=prepare_input,
+                                  after_run=after_run)
             except BaseException as exc:
                 error = exc
             finally:

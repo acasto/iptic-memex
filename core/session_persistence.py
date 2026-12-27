@@ -10,6 +10,9 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from filelock import FileLock, Timeout
 
+from core.context_management.persistence import dump_view, load_view
+from core.context_management.reads import ManualReads
+
 
 _SAFE_SIMPLE = (str, int, float, bool)
 
@@ -226,6 +229,10 @@ def serialize_session(session, *, kind: str = "session", title: Optional[str] = 
         "chat": [_serialize_turn(session, t) for t in (turns or []) if isinstance(t, dict)],
         "contexts": _serialize_contexts(session),
     }
+    if not getattr(session, 'private', False):
+        view = dump_view(getattr(session, 'context_projection', None), turns)
+        if view:
+            payload['compaction'] = view
     return payload
 
 
@@ -548,6 +555,10 @@ def apply_session_data(session, data: Dict[str, Any], *, fork: bool = False, res
                 except Exception:
                     continue
 
+    # Clear previous manual state even for legacy saves with no compaction data.
+    if isinstance(getattr(session, 'context_projection', None), ManualReads):
+        session.context_projection = None
+
     # Rebuild chat
     try:
         chat = session.get_context("chat") or session.add_context("chat")
@@ -580,3 +591,14 @@ def apply_session_data(session, data: Dict[str, Any], *, fork: bool = False, res
             chat.conversation = turns_out
         except Exception:
             pass
+
+        if 'compaction' in data and getattr(session, 'context_projection', None) is None:
+            try:
+                session.context_projection = load_view(data['compaction'], chat.get('all'))
+            except (KeyError, TypeError, ValueError, AttributeError):
+                message = 'Invalid or outdated compaction state. Using the original history.'
+                if getattr(session, 'ui', None):
+                    session.ui.emit('warning', {'message': message})
+                else:
+                    import warnings
+                    warnings.warn(message, stacklevel=2)

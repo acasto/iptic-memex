@@ -48,6 +48,10 @@ def select_turn_window(turns, context_sent='all'):
 
 def session_turn_window(session, turns):
     """Use the same transcript projection for provider assembly and input estimates."""
+    # Archive positions refer to the full transcript, even with a legacy last_N window.
+    view = getattr(session, 'context_projection', None)
+    if view is not None:
+        turns = view.project(turns)
     window = select_turn_window(turns, session.get_params().get('context_sent', 'all'))
     projection = getattr(session, 'project_provider_turns', None)
     return projection(window) if projection else window
