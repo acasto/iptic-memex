@@ -42,13 +42,17 @@ maps `[TOOLS].auto_submit_max_turns` (default 6) to the call ceiling. Hitting it
 preserves completed tool results and returns incomplete/call_limit. The runtime
 does not read auto_submit flags or invent empty user turns for follow-up.
 
-CLI chat treats `[TOOLS].large_input_limit` as a recommended threshold: explicit
-user turns warn and proceed. Oversized automatic tool follow-ups request
-confirmation through the interaction service when `confirm_large_input = true`;
-declining preserves the tool results and ends the run. With confirmation disabled,
-they warn and proceed. Completion and agents retain their hard `[AGENT]` limit.
-Token checks respect `context_sent`, including the pending user turn and system
-prompt, rather than counting excluded saved history.
+CLI chat, TUI and Web apply `[TOOLS].large_input_limit` to each new message
+with its attachments or to the combined results of one tool batch with queued
+context. Earlier turns, the system prompt and the model's own response do not
+count toward this warning. Explicit user turns warn and proceed. An oversized
+tool batch prompts once when `confirm_large_input = true`. Declining stops the
+automatic follow-up and preserves the results in history for subsequent turns.
+With confirmation disabled, the batch warns and proceeds.
+
+Full input budgets for automatic compaction and the hard `[AGENT]` limit for
+completion and agents still include the system prompt and selected history.
+Both kinds of check respect `context_sent`.
 
 ## Context projection
 

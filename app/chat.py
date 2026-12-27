@@ -2,6 +2,7 @@
 
 from app.automatic_compaction import automatic_policy
 from app.runtime_services import configure_runtime, install_tool_selection
+from core.input_limits import turn_tokens
 from core.runtime import RunRequest, execute
 from core.runtime.contracts import RunStopped
 from utils.tool_args import get_bool
@@ -36,16 +37,30 @@ def _chat_task(session, message, stream=None, *, boundary=None):
         if index == 1:
             prepare_hooks(active)
 
+    checked = 0
+
     def prepare_input(active, chat, index, measure):
+        nonlocal checked
         if compact:
             compact(active, chat, index, measure)
-        if index == 0:
+        if not limit or limit <= 0:
             return
-        tokens = measure()
-        if budget and tokens > budget:
-            return  # The runtime hard limit will reject this call without a confirmation.
-        if limit and limit > 0 and tokens > limit:
-            warning = f'Input size ({tokens} tokens) exceeds recommended limit ({limit}).'
+
+        # Index zero precedes insertion of the user turn. Each later boundary
+        # adds either that turn or one assistant response and its tool results.
+        history = chat.get('all')
+        start, checked = checked, len(history)
+        if index == 0 or (budget and measure() > budget):
+            return
+        incoming = {
+            turn['meta']['id'] for turn in history[start:]
+            if turn.get('role') != 'assistant' or turn['meta'].get('kind') == 'tool_result'
+        }
+        tokens = sum(turn_tokens(active, turn) for turn in chat.get()
+                     if (turn.get('meta') or {}).get('id') in incoming)
+        if tokens > limit:
+            source = 'Message size' if index == 1 else 'Tool batch size'
+            warning = f'{source} ({tokens} tokens) exceeds recommended limit ({limit}).'
             active.runtime_events.emit('warning', {'message': warning})
             confirm = get_bool({'value': active.get_option(
                 'TOOLS', 'confirm_large_input', fallback=True)}, 'value', True)

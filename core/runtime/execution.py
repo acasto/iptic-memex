@@ -13,7 +13,7 @@ from uuid import uuid4
 from base_classes import InteractionNeeded
 from core.cancellation import CancellationToken
 from core.provider_turns import session_turn_window
-from core.input_limits import compute_context_tokens, count_text_tokens
+from core.input_limits import count_text_tokens, turn_tokens
 from core.runtime.contracts import RunEvent, RunOutcome, RunRequest, RunStopped
 from core.runtime.provider import invoke, optional
 from core.runtime.interaction import InteractionService
@@ -77,11 +77,7 @@ def input_tokens(session, chat, contexts=None, message=''):
     if contexts is not None:
         turns = [*turns, {'role': 'user', 'message': message, 'context': contexts}]
     turns = session_turn_window(session, turns)
-    tokens = 0
-    for turn in turns:
-        tokens += count_text_tokens(session, turn.get('message', ''))
-        if turn.get('role') != 'tool':
-            tokens += compute_context_tokens(session, turn.get('context'))
+    tokens = sum(turn_tokens(session, turn) for turn in turns)
     if prompt:
         tokens += count_text_tokens(session, prompt.get().get('content', ''))
     return tokens

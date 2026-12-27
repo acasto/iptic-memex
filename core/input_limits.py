@@ -46,6 +46,14 @@ def compute_context_tokens(session, contexts: Optional[List[Dict[str, Any]]]) ->
     return total
 
 
+def turn_tokens(session, turn: dict) -> int:
+    """Count text once. Native tool messages already include their context bodies."""
+    tokens = count_text_tokens(session, turn.get('message', ''))
+    if turn.get('role') != 'tool':
+        tokens += compute_context_tokens(session, turn.get('context'))
+    return tokens
+
+
 def get_interactive_limit(session) -> Optional[int]:
     """Return interactive (Chat/TUI/Web) large input limit, or None if unset."""
     # Prefer config option; fall back to tools dict for test doubles

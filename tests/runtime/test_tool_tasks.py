@@ -562,17 +562,82 @@ def test_chat_large_tool_followup_uses_interactive_policy(builder, confirm, answ
     session.close()
 
 
-@pytest.mark.parametrize('window,expect_warning', [('all', True), ('last_1', False)])
-def test_chat_input_threshold_warns_without_blocking_user_turn(builder, window, expect_warning):
+@pytest.mark.parametrize('window', ['all', 'last_1'])
+@pytest.mark.parametrize('large', ['history', 'message', 'attachment'])
+def test_chat_input_threshold_warns_without_blocking_user_turn(builder, window, large):
     session = builder.build(mode='agent', stream=False, context_sent=window)
     configure_chat(session)
     session.set_option('large_input_limit', 100)
     session.add_context('chat').add('old history ' * 200, 'user')
-    result = run_chat_turn(session, 'Hi')
+    if large == 'attachment':
+        session.add_context('assistant', {'name': 'note', 'content': 'attached ' * 200})
+    result = run_chat_turn(session, 'Hi ' * 200 if large == 'message' else 'Hi')
     assert result.status == 'completed' and session.provider.calls == 1
     warnings = [e for e in result.events if e.type == 'warning'
                 and 'recommended limit' in e.data.get('message', '')]
-    assert bool(warnings) == expect_warning
+    assert len(warnings) == int(large != "history")
+    session.close()
+
+
+@pytest.mark.parametrize('approve', [True, False])
+def test_chat_checks_only_fresh_tool_batches_after_large_result(builder, approve):
+    results = iter(['large ' * 200, 'small'])
+    session, seen = session_with_tools(builder, [
+        {'tools': [native()]},
+        {'tools': [native(call_id='call-2')], 'text': 'long assistant response ' * 100},
+        {'text': 'Done'},
+    ], lambda *args: Completed({'ok': True, 'result': next(results)}))
+    configure_chat(session)
+    session.set_option('large_input_limit', 100)
+    session.set_option('confirm_large_input', True)
+    session.add_context('chat').add('old history ' * 200, 'user')
+    requests = []
+    interactions = InteractionService(lambda request: requests.append(request) or approve)
+    result = run_chat_turn(session, 'Investigate', interactions=interactions)
+    if not approve:
+        assert result.stop_reason == 'input_declined' and session.provider.calls == 1
+        result = run_chat_turn(session, 'Continue', interactions=interactions)
+    assert result.status == 'completed' and session.provider.calls == 3
+    assert len(requests) == 1 and len(seen) == 2
+    warnings = [e for e in result.events if e.type == 'warning'
+                and 'recommended limit' in e.data.get('message', '')]
+    assert len(warnings) == int(approve)
+    session.close()
+
+
+@pytest.mark.parametrize('mode', ['official', 'pseudo'])
+def test_chat_counts_tool_context_once(builder, mode):
+    def output(action, args, content):
+        action.session.add_context('assistant', {'name': 'report', 'content': 'word ' * 70})
+        return Completed({'ok': True})
+
+    call = {'tools': [native()]} if mode == 'official' else {'text': '%%probe%%\n%%END%%'}
+    second = {'tools': [native(call_id='call-2')]} if mode == 'official' else call.copy()
+    session, seen = session_with_tools(builder, [call, second, {'text': 'Done'}], output)
+    configure_chat(session)
+    session.set_option('tool_mode', mode)
+    session.set_option('large_input_limit', 100)
+    session.set_option('confirm_large_input', True)
+    requests = []
+    interactions = InteractionService(lambda request: requests.append(request) or True)
+    result = run_chat_turn(session, 'Investigate', interactions=interactions)
+    assert result.status == 'completed' and len(seen) == 2
+    assert not requests
+    session.close()
+
+
+def test_chat_groups_parallel_tool_outputs_for_one_confirmation(builder):
+    session, seen = session_with_tools(builder, [
+        {'tools': [native(), native(call_id='call-2')]}, {'text': 'Done'},
+    ], lambda *args: Completed({'ok': True, 'result': 'word ' * 60}))
+    configure_chat(session)
+    session.set_option('large_input_limit', 100)
+    session.set_option('confirm_large_input', True)
+    requests = []
+    interactions = InteractionService(lambda request: requests.append(request) or True)
+    result = run_chat_turn(session, 'Investigate', interactions=interactions)
+    assert result.status == 'completed' and len(seen) == 2
+    assert len(requests) == 1
     session.close()
 
 
