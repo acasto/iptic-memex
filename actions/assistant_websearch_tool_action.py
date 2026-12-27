@@ -10,7 +10,7 @@ class AssistantWebsearchToolAction(InteractionAction):
     """
     SEARCH_MODELS = {
         'basic': 'sonar',
-        'advanced': 'reasoning-pro',
+        'advanced': 'sonar-reasoning-pro',
         'pro': 'sonar-pro',
         'reason': 'sonar-reasoning',
         'reasoning': 'sonar-reasoning',  # Adding an alias for clarity
