@@ -1,4 +1,4 @@
-"""Manual file-read folds and semantic summaries in the current conversation."""
+"""Manual tool-output folds and semantic summaries in the current conversation."""
 
 from dataclasses import dataclass
 from typing import Callable
@@ -32,11 +32,7 @@ def _protected_reads(turns):
 
 def read_markers(batch: ReadBatch) -> tuple[str, ...]:
     """Canonical replacement text, also checked when loading a saved view."""
-    return tuple(
-        f'[Archived file read {r.turn_id}: {r.path}. '
-        'Original result available from the user by ID.]'
-        for r in batch.reads
-    )
+    return tuple(r.marker() for r in batch.reads)
 
 
 def _status(batch: ReadBatch, snapshot: Snapshot):
@@ -84,6 +80,8 @@ class _Edit:
 class ManualReads(Projection):
     """Session-local pins and undo groups. All lookups use the current raw chat."""
 
+    mixed = True
+
     def __init__(self):
         super().__init__()
         self.pins: set[str] = set()
@@ -118,6 +116,7 @@ class ManualReads(Projection):
         pos = 0
         for span, item in self.visible_summaries(turns):
             result.extend(view[pos:span.start + 1])
+            result.extend(span.trace(turns))
             result.append(item.turn())
             pos = span.end
         result.extend(view[pos:])
@@ -137,18 +136,19 @@ class ManualReads(Projection):
             state = 'summarized' if batch.assistant_id in summarized else _status(batch, snapshot)
             for read in batch.reads:
                 label = 'pinned' if read.turn_id in self.pins else state
-                yield f'{read.turn_id}  {label}  {len(read.text)} chars  {read.path}'
+                name = ' '.join(read.path.split())[:96]
+                yield f'{read.turn_id}  {label}  {len(read.text)} chars  {read.tool}  {name}'
 
     def lookup(self, turns, key):
-        """Resolve only a validated native read from this conversation."""
+        """Resolve only a validated native result from this conversation."""
         for batch in self.snapshot(turns).batches:
             for read in batch.reads:
                 if read.turn_id == key:
                     return read
-        raise ValueError('Unknown file-read ID. Use /compact inspect.')
+        raise ValueError('Unknown result ID. Use /compact inspect.')
 
     def fold(self, turns, *, tokens_to_save=None, token_count=None):
-        """Fold qualifying reads together in a single undoable operation."""
+        """Fold qualifying outputs together in a single undoable operation."""
         before = {r.turn_id for f in self.active for r in f.batch.reads}
         hidden = frozenset(key for span, _ in self.visible_summaries(turns) for key in span.ids)
         self.apply(turns, _Edit(summarized=hidden, token_count=token_count),

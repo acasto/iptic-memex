@@ -5,18 +5,26 @@ from dataclasses import dataclass
 import hashlib
 import json
 
-from .projection import _id, _read_batches
+from .projection import ReadBatch, _id, _read_batches
 
 
 @dataclass(frozen=True)
 class Exchange:
-    """A user message and its closed text response, including any native reads."""
+    """A user message and its closed text response, including native tool results."""
 
     start: int
     end: int
     ids: tuple[str, ...]
     transcript: str
     excerpts: str
+    commands: tuple[ReadBatch, ...]
+
+    def trace(self, turns):
+        """Keep command invocations and paired results even after summarization."""
+        for batch in self.commands:
+            yield turns[batch.reads[0].index - 1]
+            for result in batch.reads:
+                yield dict(turns[result.index], message=result.marker(), context=[])
 
     @property
     def source(self):
@@ -43,14 +51,15 @@ class Summary:
         return {
             'role': 'assistant',
             'message': summary_message(self.text),
-            'meta': {'id': self.ids[1], 'kind': 'summary', 'source_ids': list(self.ids)},
+            'meta': {'id': self.ids[-1], 'kind': 'summary', 'source_ids': list(self.ids)},
         }
 
 
 def exchanges(turns, spans, pins, *, selected=None):
-    """Only replace complete text responses and validated read-only tool batches."""
+    """Only replace complete text responses and validated command and file-read batches."""
     counts = Counter(_id(row) for row in turns)
-    batches = {batch.reads[0].index - 1: batch for batch in _read_batches(turns)}
+    batches = {batch.reads[0].index - 1: batch
+               for batch in _read_batches(turns, mixed=True) if not batch.other_calls}
     for start, end in spans:
         if selected is not None and _id(turns[start + 1]) not in selected:
             continue
@@ -62,10 +71,14 @@ def exchanges(turns, spans, pins, *, selected=None):
             continue
         if any(row.get('context') and row.get('role') != 'tool' for row in rows[1:]):
             continue
-        # Accept zero or more contiguous read batches followed by a plain answer.
+        # Accept zero or more contiguous tool batches followed by a plain answer.
         pos = start + 1
+        commands = []
         while pos in batches:
-            pos += 1 + len(batches[pos].reads)
+            batch = batches[pos]
+            if any(r.tool == 'cmd' for r in batch.reads):
+                commands.append(batch)
+            pos += 1 + len(batch.reads)
         if pos != end - 1 or not rows[-1]['message'].strip():
             continue
         records = []
@@ -87,4 +100,4 @@ def exchanges(turns, spans, pins, *, selected=None):
             records.append(record)
         evidence = '\n'.join(excerpts)
         yield Exchange(start, end, ids, json.dumps(records, sort_keys=True, ensure_ascii=False),
-                       evidence)
+                       evidence, tuple(commands))

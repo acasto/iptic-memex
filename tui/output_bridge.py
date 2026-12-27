@@ -60,7 +60,7 @@ class OutputBridge:
         chat = self._chat_view
         if not chat:
             return
-        if text and text.count("\n") > 4:
+        if role != "command" and text and text.count("\n") > 4:
             markers = ("User:", "Assistant:", "> User:", "> Assistant:", "User ", "Assistant ")
             if any(marker in text for marker in markers):
                 return
@@ -108,25 +108,12 @@ class OutputBridge:
                 except Exception:
                     pass
             if role == "command":
-                if self._active_command_message_id:
-                    try:
-                        chat.append_text(self._active_command_message_id, "\n" + message)
-                        return
-                    except Exception:
-                        pass
-                # Try to reuse the most recent command bubble if present
-                try:
-                    entries = getattr(chat, 'entries', []) or []
-                    for i in range(len(entries) - 1, -1, -1):
-                        e = entries[i]
-                        if getattr(e, 'role', None) == 'command':
-                            # Append instead of creating a new bubble
-                            chat.append_text(e.msg_id, "\n" + message)
-                            self._active_command_message_id = e.msg_id
-                            return
-                except Exception:
-                    pass
-                # Otherwise create a new command bubble at the end
+                # Group only within this invocation and only at the transcript tail.
+                # Reusing an older bubble can hide the result above a later reply.
+                last = chat.entries[-1] if chat.entries else None
+                if last and last.msg_id == self._active_command_message_id:
+                    chat.update_message(last.msg_id, last.text + "\n" + message, streaming=False)
+                    return
                 new_id = chat.add_message(role, message)
                 self._active_command_message_id = new_id
                 return
@@ -215,5 +202,14 @@ class OutputBridge:
         self._active_command_message_id = None
 
     # Public helper to end a command group explicitly
+    def command_displayed(self, text: str) -> bool:
+        """Has this invocation already rendered its final result?"""
+        chat = self._chat_view
+        if not chat or not chat.entries:
+            return False
+        last = chat.entries[-1]
+        return (last.msg_id == self._active_command_message_id
+                and last.text.rstrip().endswith(text.strip()))
+
     def end_command_group(self) -> None:
         self._active_command_message_id = None

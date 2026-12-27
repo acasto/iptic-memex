@@ -225,6 +225,7 @@ if TEXTUAL_AVAILABLE:
                     scope_meta = cur_scope()
             except Exception:
                 scope_meta = None
+            scope_meta = scope_meta or {}
             if event_type in {'status', 'warning', 'error', 'critical'}:
                 message = str(data.get('message') or data.get('text') or '').strip()
                 if message:
@@ -871,6 +872,15 @@ if TEXTUAL_AVAILABLE:
                     self.session.set_user_data('__last_command_scope__', {'title': label})
             except Exception:
                 pass
+
+            if path and path[0] == 'compact':
+                ok = payload.get('ok', True)
+                message = payload.get('message' if ok else 'error') or 'Command failed.'
+                if not self._output_bridge.command_displayed(message):
+                    self._emit_status(message, 'info' if ok else 'error', role='command')
+                if self.chat_view:
+                    self.chat_view.jump_end()
+                return
 
             if not payload.get('ok', True):
                 message = payload.get('error') or 'Command failed.'

@@ -83,7 +83,7 @@ class UserCommandsRegistryAction(InteractionAction):
                 'help': 'Fold older reads, summarize an exchange, inspect, read, pin, unpin or undo',
                 'sub': {
                     key: {'type': 'action', 'name': 'compact', 'args': [key or 'fold']}
-                    for key in ('', 'summarize', 'inspect', 'read', 'pin', 'unpin', 'undo')
+                    for key in ('', 'fold', 'summarize', 'inspect', 'read', 'pin', 'unpin', 'undo')
                 },
             },
             'reprint': {

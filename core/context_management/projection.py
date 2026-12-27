@@ -2,18 +2,28 @@
 
 from collections import Counter
 from dataclasses import dataclass
+import json
 from typing import Protocol
 
 
 @dataclass(frozen=True)
 class Read:
-    """Immutable source of one native file result at its original archive index."""
+    """Immutable source of one native text result at its original archive index."""
 
     index: int
     turn_id: str
     call_id: str
     path: str
     text: str
+    tool: str = 'file'
+
+    def marker(self) -> str:
+        """Keep the original command call and successful result status visible."""
+        if self.tool == 'cmd':
+            return (f'[Archived command output {self.turn_id}. Tool reported success. '
+                    'Original result available from the user by ID.]')
+        return (f'[Archived file read {self.turn_id}: {self.path}. '
+                'Original result available from the user by ID.]')
 
 
 @dataclass(frozen=True)
@@ -22,6 +32,7 @@ class ReadBatch:
 
     assistant_id: str
     reads: tuple[Read, ...]
+    other_calls: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -54,38 +65,87 @@ def _id(turn):
     return key if isinstance(key, str) else ''
 
 
-def _read_batches(turns):
+def _command_output(row):
+    # Both command adapters can return ok=true for command_error or nonzero stdout.
+    contexts = row.get('context') or []
+    if not isinstance(contexts, (tuple, list)) or len(contexts) != 1:
+        return False
+    entry = contexts[0]
+    if not isinstance(entry, dict) or entry.get('type') != 'assistant':
+        return False
+    context = entry.get('context')
+    if isinstance(context, dict):
+        data = context
+    elif callable(getattr(context, 'get', None)):
+        data = context.get()
+    else:
+        return False
+    if not isinstance(data, dict) or data.get('name') != 'command_output':
+        return False
+    receipt, _, body = row['message'].partition('\n\n')
+    try:
+        status = json.loads(receipt)
+    except ValueError:
+        return False
+    return (isinstance(status, dict) and status.get('ok') is True
+            and status.get('exit_code', 0) == 0 and status.get('returncode', 0) == 0
+            and bool(body) and body == data.get('content')
+            and 'Warning: command exited with a non-zero status' not in body)
+
+
+def _output_label(call, row, mixed):
+    args = call.get('arguments')
+    if (not isinstance(args, dict) or row.get('is_error')
+            or not isinstance(row.get('message'), str)):
+        return None
+    if call.get('name') == 'file' and args.get('mode') == 'read':
+        if (isinstance(args.get('file'), str) and row.get('context')
+                and all(isinstance(c, dict) and c.get('type') == 'file'
+                        for c in row['context'])):
+            return args['file']
+    if mixed and call.get('name') == 'cmd' and _command_output(row):
+        command = args.get('command')
+        if isinstance(command, str) and command.strip():
+            return command
+    return None
+
+
+def _read_batches(turns, *, mixed=False):
     ids = Counter(_id(turn) for turn in turns)
     for index, turn in enumerate(turns):
         calls = turn.get('tool_calls')
         if (turn.get('role') != 'assistant' or not isinstance(calls, (list, tuple))
                 or not calls or index + len(calls) >= len(turns)):
             continue
-        reads = []
+        reads, other = [], []
+        seen = set()
         for pos, call in enumerate(calls, index + 1):
             if not isinstance(call, dict):
                 break
             row = turns[pos]
-            args = call.get('arguments')
             call_id = call.get('id') or call.get('call_id')
             key = _id(row)
-            if (call.get('name') != 'file' or not isinstance(args, dict)
-                    or args.get('mode') != 'read' or not isinstance(args.get('file'), str)
-                    or not isinstance(call_id, str) or not call_id or row.get('role') != 'tool'
-                    or row.get('tool_call_id') != call_id or row.get('is_error')
-                    or not key or ids[key] != 1 or not isinstance(row.get('message'), str)
-                    or not row.get('context')
-                    or any(not isinstance(c, dict) or c.get('type') != 'file'
-                           for c in row['context'])):
+            if (not isinstance(call_id, str) or not call_id or call_id in seen
+                    or row.get('role') != 'tool' or row.get('tool_call_id') != call_id
+                    or not key or ids[key] != 1):
                 break
-            reads.append(Read(pos, key, call_id, args['file'], row['message']))
+            seen.add(call_id)
+            label = _output_label(call, row, mixed)
+            if label is None:
+                if not mixed:
+                    break
+                other.append((key, call_id))
+                continue
+            reads.append(Read(pos, key, call_id, label, row['message'], call['name']))
         else:
-            if len({read.call_id for read in reads}) == len(calls):
-                yield ReadBatch(_id(turn), tuple(reads))
+            if reads:
+                yield ReadBatch(_id(turn), tuple(reads), tuple(other))
 
 
 class Projection:
     """Session-local view over the original transcript. Empty means pass-through."""
+
+    mixed = False
 
     def __init__(self):
         self._active: tuple[Fold, ...] = ()
@@ -97,7 +157,7 @@ class Projection:
 
     def snapshot(self, turns, *, protected=(), target_tokens=None) -> Snapshot:
         """Inspect eligible batches and still-valid replacements without changing them."""
-        batches = tuple(_read_batches(turns))
+        batches = tuple(_read_batches(turns, mixed=self.mixed))
         valid = set(batches)
         active = tuple(fold for fold in self.active if fold.batch in valid)
         return Snapshot(batches, active, frozenset(protected), target_tokens)
@@ -110,7 +170,7 @@ class Projection:
     def install(self, turns, folds, *, protected=()):
         """Validate proposed or restored replacements as one revision."""
         proposed = tuple(folds)
-        available = set(_read_batches(turns))
+        available = set(_read_batches(turns, mixed=self.mixed))
         for fold in proposed:
             batch = fold.batch
             if batch not in available:
@@ -131,7 +191,7 @@ class Projection:
             return turns
         replacements = {fold.batch: fold.messages for fold in self.active}
         view = list(turns)
-        for batch in _read_batches(turns):
+        for batch in _read_batches(turns, mixed=self.mixed):
             if batch in replacements:
                 for read, message in zip(batch.reads, replacements[batch]):
                     view[read.index] = dict(turns[read.index], message=message, context=[])

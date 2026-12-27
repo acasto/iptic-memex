@@ -56,7 +56,7 @@ class AutomaticCompaction:
             current = measure()
         self.last_size = current
         message = (f'Automatic compaction: {before} → {current} estimated input tokens. '
-                   f'Reads folded: {folded}. Exchanges summarized: {summaries}.')
+                   f'Tool results folded: {folded}. Exchanges summarized: {summaries}.')
         if current > self.target:
             message += ' ' + (reason or 'Summary allowance reached.')
         if current > self.budget:

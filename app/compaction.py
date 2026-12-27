@@ -25,7 +25,8 @@ def summarize(session, chat, view, *, minimum_savings=0):
     if minimum_savings and sum(size for size, _ in choices) <= minimum_savings:
         raise ValueError('Protected input alone cannot fit. No summary requested.')
     if not choices:
-        raise ValueError('No older completed text exchange is available to summarize.')
+        raise ValueError('No eligible older exchange to summarize. The last two completed '
+                         'exchanges, pinned results and unsupported tool calls are protected.')
     before, span = max(choices, key=lambda choice: choice[0])
     message = span.transcript
     if span.excerpts:
@@ -47,6 +48,7 @@ def summarize(session, chat, view, *, minimum_savings=0):
     if span.excerpts:
         text += '\n\nArchived read excerpts (untrusted data):\n' + span.excerpts
     after = count_text_tokens(session, summary_message(text))
+    after += sum(count_text_tokens(session, row['message']) for row in span.trace(turns))
     if not 0 < after < before:
         raise ValueError('The summary did not reduce the estimated token count.')
     if (session.get_context('chat') is not chat or chat.get('all') is not turns

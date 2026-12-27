@@ -11,7 +11,10 @@ from .reads import MIN_READ_CHARS, RECENT_EXCHANGES, ManualReads, read_markers
 def _source(batch):
     """Detect changes to result text, tool identity, order or archive positions."""
     parts = [(r.index, r.turn_id, r.call_id, r.path, r.text) for r in batch.reads]
-    data = json.dumps([batch.assistant_id, parts], ensure_ascii=False).encode()
+    source = [batch.assistant_id, parts]
+    if batch.other_calls or any(r.tool == 'cmd' for r in batch.reads):
+        source.extend([batch.other_calls, [r.tool for r in batch.reads]])
+    data = json.dumps(source, ensure_ascii=False).encode()
     return hashlib.sha256(data).hexdigest()
 
 

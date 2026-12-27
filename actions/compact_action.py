@@ -34,13 +34,16 @@ class CompactAction(StepwiseAction):
             raise ValueError('This session already has a different context strategy.')
         if op == 'inspect':
             if not rest:
-                return '\n'.join(view.inspect(turns)) or 'No completed text file reads.'
+                return ('\n'.join(view.inspect(turns))
+                        or 'No successful command outputs or text file reads to inspect.')
             if len(rest) > 2 or rest[0] not in ('original', 'active'):
                 raise ValueError('Use /compact inspect [original|active] [offset].')
             rows = turns if rest[0] == 'original' else chat.get()
             text = '\n'.join(_turn_text(row) for row in rows)
             return _page(text, rest, 'inspect') if text else 'Empty conversation.'
-        if op == 'read' and len(rest) in (1, 2):
+        if op == 'read':
+            if len(rest) not in (1, 2):
+                raise ValueError('Use /compact read ID [offset]. Find IDs with /compact inspect.')
             read = view.lookup(turns, rest[0])
             return _page(read.text, rest, 'read')
         if op in ('fold', 'summarize') and not rest:
@@ -53,14 +56,18 @@ class CompactAction(StepwiseAction):
         elif op == 'fold' and not rest:
             count = view.fold(turns)
             noun = 'result' if count == 1 else 'results'
-            message = f'Folded {count} file {noun}. Use /compact inspect or /compact undo.'
+            if count:
+                message = f'Folded {count} tool {noun}. Use /compact inspect or /compact undo.'
+            else:
+                message = ('No eligible tool outputs to fold. The last two completed exchanges '
+                           'and current work are protected. Use /compact inspect for details.')
         elif op == 'undo' and not rest:
             message = f'Restored {view.undo(turns)} compacted items.'
         elif op in ('pin', 'unpin') and len(rest) == 1:
             view.pin(turns, rest[0], op == 'pin')
             message = ('Pinned ' if op == 'pin' else 'Unpinned ') + rest[0]
         else:
-            raise ValueError('Use /compact, summarize, inspect, read ID [offset], pin ID, unpin ID or undo.')
+            raise ValueError('Use /compact, fold, summarize, inspect, read ID [offset], pin ID, unpin ID or undo.')
         self.session.context_projection = view
         return message
 
