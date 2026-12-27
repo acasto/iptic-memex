@@ -7,6 +7,13 @@ from utils.tool_args import get_str, get_bool
 from app.runs import run_completion
 
 
+def _describe_patch_block(block: str, edge: int = 60) -> str:
+    """Render a patch search block for error messages, showing both ends."""
+    if len(block) <= edge * 2 + 5:
+        return repr(block)
+    return f"{block[:edge]!r} ... {block[-edge:]!r}"
+
+
 class AssistantFileToolAction(StepwiseAction):
     """
     File operations with optional confirmations, stepwise-capable for Web/TUI.
@@ -72,7 +79,9 @@ class AssistantFileToolAction(StepwiseAction):
                 "Read or modify files within allowed filesystem roots, including memory when enabled. "
                 "Modes: read, write, append, edit, patch, summarize, delete, "
                 "rename, copy. Use 'content' for write/append/edit/patch. "
-                "Patch mode expects content with <<<< search ==== replace >>>> blocks. "
+                "Patch mode expects one or more blocks in the form "
+                "'<<<<\n<search text>\n====\n<replacement text>\n>>>>', "
+                "with each marker on its own line. "
                 "Can read any text based file as well as pdf, docx, xlsx, xls, pptx, msg, mp3, wav, jpg, png."
             ),
             'required': ['mode', 'file'],
@@ -98,7 +107,7 @@ class AssistantFileToolAction(StepwiseAction):
                     },
                     'recursive': {"type": "boolean", "description": "When deleting, remove directories recursively if true."},
                     'block': {"type": "string", "description": "Identifier of a %BLOCK:...% to append to 'content'."},
-                    'content': {"type": "string", "description": "Content to write/append, edit instructions, or patch block (<<<< ... ==== ... >>>>)."},
+                    'content': {"type": "string", "description": "Content to write/append, or edit/patch instructions. For patch: one or more blocks in the form '<<<<\n<search text>\n====\n<replacement text>\n>>>>', with each marker on its own line."},
                     'desc': {"type": "string", "description": "Optional short description for UI/status; ignored by execution.", "default": ""}
                 }
             },
@@ -647,18 +656,26 @@ class AssistantFileToolAction(StepwiseAction):
                 self.session.add_context('assistant', {'name': 'file_tool_error', 'content': f'Block {i} parsing failed'})
                 return
 
-            if not search_block:
-                self.session.add_context('assistant', {'name': 'file_tool_error', 'content': f'Block {i}: Empty search block'})
+            if not search_block.strip():
+                self.session.add_context('assistant', {'name': 'file_tool_error', 'content': f'Block {i}: Empty or whitespace-only search block. Place the search text between the <<<< and ==== markers, with each marker on its own line.'})
                 return
 
             count = working_content.count(search_block)
             if count == 0:
+                hint = ''
+                # Marker adjacency: content on the same line as a marker.
+                # If a marker sits on its own line, search_raw starts or ends
+                # with a newline, and any following spaces are content (e.g.
+                # code indentation), not marker adjacency.
+                if search_raw[:1] in (' ', '\t') or search_raw[-1:] in (' ', '\t'):
+                    hint = (' Note: whitespace adjacent to the <<<< and ==== markers is treated as part of the block. '
+                            'If unintended, put each marker on its own line.')
                 self.session.add_context('assistant', {'name': 'file_tool_error',
-                                                       'content': f'Block {i} failed: Search block not found exactly. Ensure whitespace matches perfectly.'})
+                                                       'content': f'Block {i} failed: Search block not found exactly. Searched for: {_describe_patch_block(search_block)}.{hint}'})
                 return
             if count > 1:
                 self.session.add_context('assistant', {'name': 'file_tool_error',
-                                                       'content': f'Block {i} failed: Search block found {count} times. Context must be unique.'})
+                                                       'content': f'Block {i} failed: Search block found {count} times. Context must be unique. Searched for: {_describe_patch_block(search_block)}.'})
                 return
 
             working_content = working_content.replace(search_block, replace_block, 1)

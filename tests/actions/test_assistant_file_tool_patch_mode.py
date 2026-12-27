@@ -190,3 +190,124 @@ def test_patch_fails_when_search_not_found():
         # Operation itself is reported ok=False via file_tool_error context
         # The file content must be unchanged.
         assert _read(path) == "only\nthis\ntext\n"
+
+
+def _error_contents(sess) -> list[str]:
+    """Collect file_tool_error messages recorded by the dummy session."""
+    return [
+        data.get('content', '')
+        for kind, data in sess._added
+        if kind == 'assistant' and isinstance(data, dict) and data.get('name') == 'file_tool_error'
+    ]
+
+
+def test_patch_inline_marker_mismatch_gets_guidance():
+    """Inline markers whose whitespace makes the block unmatchable should
+    fail with guidance about marker placement, not a bare mismatch."""
+    with tempfile.TemporaryDirectory() as td:
+        path = _make_file(td, "file.txt", "line1\nline2\nline3\n")
+        from actions.assistant_file_tool_action import AssistantFileToolAction
+
+        sess = DummySession(td)
+        act = AssistantFileToolAction(sess)
+        # Search block parses as ' line2 ' (spaces adjacent to markers)
+        patch_content = "<<<< line2 ====\nLINE_TWO\n>>>>"
+
+        act.run({'mode': 'patch', 'file': path}, patch_content)
+
+        assert _read(path) == "line1\nline2\nline3\n"
+        errs = _error_contents(sess)
+        assert any('not found exactly' in e for e in errs)
+        assert any('marker on its own line' in e for e in errs)
+
+
+def test_patch_inline_marker_exact_match_still_applies():
+    """Backward compat: if the inline-marker block matches exactly, it applies."""
+    with tempfile.TemporaryDirectory() as td:
+        path = _make_file(td, "file.txt", "x a  b y\n")
+        from actions.assistant_file_tool_action import AssistantFileToolAction
+
+        sess = DummySession(td)
+        act = AssistantFileToolAction(sess)
+        # Search block parses as ' a  b ' which exists in the file
+        patch_content = "<<<< a  b ====\nA >>>>"
+
+        res = act.run({'mode': 'patch', 'file': path}, patch_content)
+        assert res.payload.get('ok') is True
+        # The match ' a  b ' includes the space before 'a'; replacement 'A '
+        # keeps its trailing space, so the result is 'x' + 'A ' + 'y\n'.
+        assert _read(path) == "xA y\n"
+        assert _error_contents(sess) == []
+
+
+def test_patch_whitespace_only_search_rejected():
+    """A whitespace-only search block must be rejected outright, never matched."""
+    with tempfile.TemporaryDirectory() as td:
+        path = _make_file(td, "file.txt", "a b c\n")
+        from actions.assistant_file_tool_action import AssistantFileToolAction
+
+        sess = DummySession(td)
+        act = AssistantFileToolAction(sess)
+        patch_content = "<<<< ==== X >>>>"  # search block parses as ' '
+
+        act.run({'mode': 'patch', 'file': path}, patch_content)
+
+        assert _read(path) == "a b c\n"
+        errs = _error_contents(sess)
+        assert any('whitespace-only' in e for e in errs)
+
+
+def test_patch_not_found_error_shows_block_ends():
+    """Long unmatchable blocks should show both head and tail in the error."""
+    with tempfile.TemporaryDirectory() as td:
+        path = _make_file(td, "file.txt", "short file\n")
+        from actions.assistant_file_tool_action import AssistantFileToolAction
+
+        sess = DummySession(td)
+        act = AssistantFileToolAction(sess)
+        head = "HEAD" + "x" * 56
+        tail = "y" * 56 + "TAIL"
+        patch_content = f"<<<<\n{head} middle {tail}\n====\nZ\n>>>>"
+
+        act.run({'mode': 'patch', 'file': path}, patch_content)
+
+        assert _read(path) == "short file\n"
+        errs = _error_contents(sess)
+        assert any('HEAD' in e and 'TAIL' in e for e in errs)
+
+
+def test_patch_non_unique_search_reports_count():
+    """Ambiguous matches must fail with the occurrence count, file untouched."""
+    with tempfile.TemporaryDirectory() as td:
+        path = _make_file(td, "file.txt", "dup\nmiddle\ndup\n")
+        from actions.assistant_file_tool_action import AssistantFileToolAction
+
+        sess = DummySession(td)
+        act = AssistantFileToolAction(sess)
+        patch_content = "<<<<\ndup\n====\nD\n>>>>"
+
+        act.run({'mode': 'patch', 'file': path}, patch_content)
+
+        assert _read(path) == "dup\nmiddle\ndup\n"
+        errs = _error_contents(sess)
+        assert any('found 2 times' in e for e in errs)
+
+
+def test_patch_indented_block_mismatch_no_marker_hint():
+    """Correctly formatted indented code that fails to match must NOT get the
+    marker-placement hint; the whitespace is content, not marker adjacency."""
+    with tempfile.TemporaryDirectory() as td:
+        path = _make_file(td, "file.txt", "def other():\n    pass\n")
+        from actions.assistant_file_tool_action import AssistantFileToolAction
+
+        sess = DummySession(td)
+        act = AssistantFileToolAction(sess)
+        # Well-formed block: markers on their own lines, indented search text
+        patch_content = "<<<<\n    def foo():\n        pass\n====\n    def bar():\n        pass\n>>>>"
+
+        act.run({'mode': 'patch', 'file': path}, patch_content)
+
+        assert _read(path) == "def other():\n    pass\n"
+        errs = _error_contents(sess)
+        assert any('not found exactly' in e for e in errs)
+        assert not any('marker on its own line' in e for e in errs)
