@@ -20,7 +20,7 @@ The name is a reference to the Memex, a device described by Vannevar Bush in his
 
 - Multiple interaction modes: chat, completion, agent, TUI, and Web.
 - Load and summarize local files (pdf/docx/xlsx/pptx/msg/audio/images) and web content.
-- Built-in tools (file, cmd, websearch, ragsearch, memory, persona_review).
+- Built-in tools (file, cmd, websearch, webfetch, ragsearch, memory, persona_review).
 - Retrieval-Augmented Generation (RAG) with local indexes.
 - Broad provider support (OpenAI, Anthropic, Gemini, OpenRouter, and more).
 - Optional hooks for pre/post turn analysis and memory.

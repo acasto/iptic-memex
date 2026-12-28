@@ -19,6 +19,9 @@ class Read:
 
     def marker(self) -> str:
         """Keep the original command call and successful result status visible."""
+        if self.tool in ('websearch', 'webfetch'):
+            return (f'[Archived {self.tool} result {self.turn_id}. '
+                    'Original result available from the user by ID.]')
         if self.tool == 'cmd':
             return (f'[Archived command output {self.turn_id}. Tool reported success. '
                     'Original result available from the user by ID.]')
@@ -65,8 +68,8 @@ def _id(turn):
     return key if isinstance(key, str) else ''
 
 
-def _command_output(row):
-    # Both command adapters can return ok=true for command_error or nonzero stdout.
+def _text_output(row, name):
+    # Only fold a successful receipt paired with its exact, single text context.
     contexts = row.get('context') or []
     if not isinstance(contexts, (tuple, list)) or len(contexts) != 1:
         return False
@@ -80,7 +83,7 @@ def _command_output(row):
         data = context.get()
     else:
         return False
-    if not isinstance(data, dict) or data.get('name') != 'command_output':
+    if not isinstance(data, dict) or data.get('name') != name:
         return False
     receipt, _, body = row['message'].partition('\n\n')
     try:
@@ -90,7 +93,8 @@ def _command_output(row):
     return (isinstance(status, dict) and status.get('ok') is True
             and status.get('exit_code', 0) == 0 and status.get('returncode', 0) == 0
             and bool(body) and body == data.get('content')
-            and 'Warning: command exited with a non-zero status' not in body)
+            and (name != 'command_output' or
+                 'Warning: command exited with a non-zero status' not in body))
 
 
 def _output_label(call, row, mixed):
@@ -103,10 +107,16 @@ def _output_label(call, row, mixed):
                 and all(isinstance(c, dict) and c.get('type') == 'file'
                         for c in row['context'])):
             return args['file']
-    if mixed and call.get('name') == 'cmd' and _command_output(row):
-        command = args.get('command')
-        if isinstance(command, str) and command.strip():
-            return command
+    if mixed:
+        for tool, field, context in (
+            ('cmd', 'command', 'command_output'),
+            ('websearch', 'query', 'Search Results'),
+            ('webfetch', 'url', 'webfetch_output'),
+        ):
+            if call.get('name') == tool and _text_output(row, context):
+                label = args.get(field)
+                if isinstance(label, str) and label.strip():
+                    return label
     return None
 
 

@@ -102,7 +102,8 @@ def _tool_started_data(call):
     keys = {
         'cmd': ('desc', 'command', 'arguments'),
         'file': ('desc', 'mode', 'file', 'new_name'),
-        'websearch': ('desc', 'query'),
+        'websearch': ('desc', 'query', 'mode'),
+        'webfetch': ('desc', 'url'),
         'ragsearch': ('desc', 'query'),
         'agents': ('operation', 'target', 'message'),
         'workspace': ('operation', 'title'),

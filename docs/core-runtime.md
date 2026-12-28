@@ -74,7 +74,7 @@ Only `/compact summarize` calls a model. No command grants it new tools.
 
 | Command | Effect |
 | --- | --- |
-| `/compact inspect` | List command and file result eligibility, summary IDs and estimated token savings. |
+| `/compact inspect` | List tool result eligibility, summary IDs and estimated token savings. |
 | `/compact inspect original [offset]` | Page through the full transcript with turn and tool IDs. |
 | `/compact inspect active [offset]` | Page through the projected transcript with the same IDs. |
 | `/compact` or `/compact fold` | Replace eligible result bodies in the model's view with references. |
@@ -86,7 +86,9 @@ Only `/compact summarize` calls a model. No command grants it new tools.
 
 Folding considers completed native tool batches with at least one eligible result
 of 1,024 characters or more. It preserves the two most recent completed exchanges
-and unfinished work. Successful `cmd` text output and `file` reads can fold together.
+and unfinished work. Successful `cmd` output, `file` reads, `websearch` and `webfetch`
+results can fold together. This includes successful searches in older Sonar transcripts.
+Restoring a result uses the saved text without contacting the service.
 Other tools, errors, nonzero command warnings and media remain visible even in
 a mixed batch. Missing or mismatched results prevent folding the batch. Commands
 are never re-executed. One pinned result protects its entire batch. User messages, assistant
@@ -98,7 +100,7 @@ characters. It omits separate attachments, system prompts and provider metadata.
 ### Semantic summaries
 
 `/compact summarize` selects the largest eligible response by estimated visible
-tokens. It sends the original user message, assistant text, native file and command calls and
+tokens. It sends the original user message, assistant text, supported native tool calls and
 original results (even previously folded ones) to a separate tool-free completion
 on the current session model. The prompt is `prompts/compaction/summarize.md`.
 The source exchange must fit the helper's input limit. Each invocation processes
@@ -106,8 +108,8 @@ one exchange. Existing summaries are skipped.
 
 All user messages, the two most recent completed exchanges and unfinished work
 stay verbatim. Eligible responses contain a plain text answer and optionally
-complete batches of successful command outputs and text file reads. Batches with
-commands keep the original tool calls, paired IDs and compact result markers.
+complete batches of successful command, file read, web search and page fetch results.
+Batches with commands or web tools keep the original tool calls, paired IDs and compact result markers.
 A command can have side effects. Its success marker reports the tool status only.
 Pins, other tools, file writes, failed results and assistant attachments exclude
 a response from summarization. The summary is a fresh assistant message labeled

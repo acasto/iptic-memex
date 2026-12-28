@@ -35,7 +35,7 @@ class CompactAction(StepwiseAction):
         if op == 'inspect':
             if not rest:
                 return ('\n'.join(view.inspect(turns))
-                        or 'No successful command outputs or text file reads to inspect.')
+                        or 'No eligible file, command, search or fetch results to inspect.')
             if len(rest) > 2 or rest[0] not in ('original', 'active'):
                 raise ValueError('Use /compact inspect [original|active] [offset].')
             rows = turns if rest[0] == 'original' else chat.get()

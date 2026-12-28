@@ -117,8 +117,8 @@ class UserCommandsRegistryAction(InteractionAction):
                     'option-tools': {'type': 'action', 'name': 'set_option', 'args': ['tools'], 'complete': {'type': 'builtin', 'name': 'tools'}},
                     'model':        {'type': 'action', 'name': 'set_model', 'complete': {'type': 'builtin', 'name': 'models'}},
                     'search':       {
-                        'type': 'action', 'name': 'assistant_websearch_tool', 'method': 'set_search_model',
-                        'complete': {'type': 'builtin', 'name': 'models'},
+                        'type': 'action', 'name': 'set_search',
+                        'complete': {'type': 'action_method', 'name': 'set_search', 'method': 'choices'},
                     },
                     'stream': {
                         'type': 'action', 'name': 'setting_shortcuts', 'args': ['stream'],

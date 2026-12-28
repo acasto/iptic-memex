@@ -17,11 +17,11 @@ class Exchange:
     ids: tuple[str, ...]
     transcript: str
     excerpts: str
-    commands: tuple[ReadBatch, ...]
+    traced_batches: tuple[ReadBatch, ...]
 
     def trace(self, turns):
-        """Keep command invocations and paired results even after summarization."""
-        for batch in self.commands:
+        """Keep command and web invocations and paired results even after summarization."""
+        for batch in self.traced_batches:
             yield turns[batch.reads[0].index - 1]
             for result in batch.reads:
                 yield dict(turns[result.index], message=result.marker(), context=[])
@@ -56,7 +56,7 @@ class Summary:
 
 
 def exchanges(turns, spans, pins, *, selected=None):
-    """Only replace complete text responses and validated command and file-read batches."""
+    """Only replace complete text responses and validated read-only or command batches."""
     counts = Counter(_id(row) for row in turns)
     batches = {batch.reads[0].index - 1: batch
                for batch in _read_batches(turns, mixed=True) if not batch.other_calls}
@@ -73,11 +73,11 @@ def exchanges(turns, spans, pins, *, selected=None):
             continue
         # Accept zero or more contiguous tool batches followed by a plain answer.
         pos = start + 1
-        commands = []
+        traced_batches = []
         while pos in batches:
             batch = batches[pos]
-            if any(r.tool == 'cmd' for r in batch.reads):
-                commands.append(batch)
+            if any(r.tool != 'file' for r in batch.reads):
+                traced_batches.append(batch)
             pos += 1 + len(batch.reads)
         if pos != end - 1 or not rows[-1]['message'].strip():
             continue
@@ -100,4 +100,4 @@ def exchanges(turns, spans, pins, *, selected=None):
             records.append(record)
         evidence = '\n'.join(excerpts)
         yield Exchange(start, end, ids, json.dumps(records, sort_keys=True, ensure_ascii=False),
-                       evidence, tuple(commands))
+                       evidence, tuple(traced_batches))
